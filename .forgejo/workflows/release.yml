@@ -35,6 +35,11 @@ jobs:
       - uses: actions/checkout@v7
 
       # Lifecycle scripts run as root in the same container that later holds the registry token.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.npm/_cacache
+          key: npm-${{ hashFiles('package-lock.json') }}
+
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run test:unit

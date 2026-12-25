@@ -41,12 +41,29 @@ jobs:
       - run: npm run build
 
       # The `docker` label maps to node:22-bookworm, which has node and git (so
-      # checkout works) but no docker CLI.
-      - name: Install docker CLI
+      # checkout works) but no docker CLI. Cached builds run in a BuildKit
+      # container named `ci`: runner pods last one job, and the classic dind
+      # store cannot import or export build cache. Plain `docker build` still
+      # uses dind, so builds FROM a just-built local image keep working.
+      - name: Install docker CLI and BuildKit
+        env:
+          BUILDKIT_MIRROR: ${{ vars.BUILDKIT_MIRROR }}
         run: |
           set -eu
           curl -fsSL "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz" \
             | tar xz -C /usr/local/bin --strip-components=1 docker/docker
+          plugin=/usr/local/lib/docker/cli-plugins/docker-buildx
+          mkdir -p "$(dirname "$plugin")"
+          curl -fsSL -o "$plugin" https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-amd64
+          echo "903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4  $plugin" | sha256sum -c -
+          chmod +x "$plugin"
+          # BUILDKIT_MIRROR is a plain-http Docker Hub pull-through cache.
+          conf="$(mktemp)"
+          if [ -n "${BUILDKIT_MIRROR:-}" ]; then
+            printf '%s\n' '[registry."docker.io"]' "  mirrors = [\"$BUILDKIT_MIRROR\"]" \
+              "[registry.\"$BUILDKIT_MIRROR\"]" '  http = true' > "$conf"
+          fi
+          docker buildx create --name ci --driver docker-container --buildkitd-config "$conf" --bootstrap
 
       # Same-day rebuilds take the next free patch number, so every build keeps its own tag.
       - name: Compute tag
@@ -71,7 +88,8 @@ jobs:
       - name: Build image
         run: |
           set -eu
-          docker build -t "${{ steps.tag.outputs.ref }}" .
+          docker buildx build --builder ci --load --cache-from type=gha,scope=image --cache-to type=gha,scope=image,mode=max,ignore-error=true \
+            -t "${{ steps.tag.outputs.ref }}" .
 
       # The image is inert — no entrypoint, no service — so the only thing worth proving is
       # that Headlamp's plugin pair is where -plugins-dir expects it, readable as the uid the

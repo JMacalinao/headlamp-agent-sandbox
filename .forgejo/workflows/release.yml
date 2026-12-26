@@ -93,7 +93,7 @@ jobs:
       - name: Build image
         run: |
           set -eu
-          docker buildx build --builder ci --load --cache-from type=gha,scope=image --cache-to type=gha,scope=image,mode=max,ignore-error=true \
+          bash .forgejo/buildx.sh image --load \
             -t "${{ steps.tag.outputs.ref }}" .
 
       # The image is inert — no entrypoint, no service — so the only thing worth proving is
